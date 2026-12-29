@@ -18,7 +18,7 @@ st.set_page_config(
 st.markdown("""
 <style>
 .stApp {
-    background-color: #F4F7FB;
+    background-color: #F1F5FB;
 }
 
 [data-testid="stSidebar"] {
