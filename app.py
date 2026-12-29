@@ -20,13 +20,8 @@ st.markdown("""
 .stApp,
 [data-testid="stAppViewContainer"],
 [data-testid="stMain"] {
-    background-color: #E8EEF7 !important;
+    background-color: #C7D6E6 !important;
 }
-
-[data-testid="stHeader"] {
-    background-color: #E8EEF7 !important;
-}
-
 [data-testid="stSidebar"] {
     background-color: #172554;
 }
