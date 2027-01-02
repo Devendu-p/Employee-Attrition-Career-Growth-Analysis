@@ -414,7 +414,10 @@ all_stages = [
 ]
 
 selected_departments = st.sidebar.multiselect(
-    "Department", all_departments, default=all_departments
+    "Department",
+    all_departments,
+    default=[],
+    help="The dashboard starts with no department selected. Choose HR, Sales, or Research & Development to view that department's results.",
 )
 selected_roles = st.sidebar.multiselect(
     "Job Role", all_roles, default=all_roles
@@ -453,7 +456,9 @@ st.sidebar.caption("Scoring indicators are rule-based development-priority signa
 # TOP-LEVEL KPIS
 # ------------------------------------------------------------
 st.subheader("Workforce Performance Overview")
-if filtered_df.empty:
+if not selected_departments:
+    st.info("Start by selecting one or more departments in the sidebar. No department is selected by default, so the dashboard does not combine HR, Sales, and Research & Development automatically.")
+elif filtered_df.empty:
     st.warning("No employees match the selected filters. Adjust the filters in the sidebar.")
 else:
     total = len(filtered_df)
@@ -527,7 +532,7 @@ if page == "Overview":
         a1.metric("Career Clusters", f"{filtered_df['CareerCluster'].nunique()}")
         a2.metric("Average Promotion Gap Score", f"{filtered_df['PromotionGapScore'].mean():.1f}/100")
         a3.metric("Average Retention Opportunity Index", f"{filtered_df['RetentionOpportunityIndex'].mean():.1f}/100")
-        a4.metric("High Training Need Cases", f"{int(filtered_df['TrainingNeedFlag'].sum()):,}")
+        a4.metric("Training Review Flags", f"{int(filtered_df['TrainingNeedFlag'].sum()):,}")
         a5.metric("Manager Stability Association", f"{manager_corr:.2f}" if pd.notna(manager_corr) else "N/A")
         st.caption("The manager association is descriptive; it does not show causal manager impact. Promotion and retention scores are prioritisation heuristics, not probabilities.")
 
