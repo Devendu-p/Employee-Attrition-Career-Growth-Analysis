@@ -401,10 +401,12 @@ except Exception as exc:
     st.stop()
 
 # ------------------------------------------------------------
-# SIDEBAR FILTERS
+# SIDEBAR FILTERS — ALL FILTERS START UNSELECTED
 # ------------------------------------------------------------
 st.sidebar.title("Workforce Intelligence")
-st.sidebar.caption("Use these filters across dashboard views.")
+st.sidebar.caption(
+    "Nothing is selected automatically. Choose each filter yourself to display results."
+)
 
 all_departments = sorted(analysis_df["Department"].dropna().astype(str).unique())
 all_roles = sorted(analysis_df["JobRole"].dropna().astype(str).unique())
@@ -412,54 +414,115 @@ all_stages = [
     "Early Career (0–2)", "Developing (3–5)",
     "Established (6–10)", "Long Tenure (11+)",
 ]
+all_career_profiles = sorted(analysis_df["CareerProfile"].dropna().astype(str).unique())
 
 selected_departments = st.sidebar.multiselect(
     "Department",
-    all_departments,
+    options=all_departments,
     default=[],
-    help="The dashboard starts with no department selected. Choose HR, Sales, or Research & Development to view that department's results.",
+    key="manual_department_selection_v3",
+    help="Select one or more departments. None are selected automatically.",
 )
 selected_roles = st.sidebar.multiselect(
-    "Job Role", all_roles, default=all_roles
+    "Job Role",
+    options=all_roles,
+    default=[],
+    key="manual_job_role_selection_v3",
+    help="Select one or more job roles. None are selected automatically.",
 )
 selected_stages = st.sidebar.multiselect(
-    "Career Stage", all_stages, default=all_stages
+    "Career Stage",
+    options=all_stages,
+    default=[],
+    key="manual_career_stage_selection_v3",
+    help="Select one or more career stages. None are selected automatically.",
 )
-max_promotion_gap = int(max(1, np.nan_to_num(analysis_df["YearsSinceLastPromotion"].max(), nan=1)))
-promotion_threshold = st.sidebar.slider(
-    "Minimum years since last promotion", min_value=0,
-    max_value=min(max_promotion_gap, 40), value=0, step=1,
+selected_career_profiles = st.sidebar.multiselect(
+    "Career Cluster / Profile",
+    options=all_career_profiles,
+    default=[],
+    key="manual_career_profile_selection_v3",
+    help="Select the career profile(s) to explore. None are selected automatically.",
 )
-selected_cluster = st.sidebar.selectbox(
-    "Career Cluster", ["All"] + sorted(analysis_df["CareerCluster"].unique().tolist())
+selected_statuses = st.sidebar.multiselect(
+    "Employee Status",
+    options=["Stayed", "Left"],
+    default=[],
+    key="manual_employee_status_selection_v3",
+    help="Select Stayed, Left, or both. No status is preselected.",
 )
 
-filtered_df = analysis_df[
-    analysis_df["Department"].astype(str).isin(selected_departments)
-    & analysis_df["JobRole"].astype(str).isin(selected_roles)
-    & analysis_df["CareerStage"].isin(selected_stages)
-    & (analysis_df["YearsSinceLastPromotion"] >= promotion_threshold)
-].copy()
-if selected_cluster != "All":
-    filtered_df = filtered_df[filtered_df["CareerCluster"] == selected_cluster]
+apply_promotion_threshold = st.sidebar.checkbox(
+    "Apply minimum promotion-gap threshold",
+    value=False,
+    key="enable_promotion_threshold_v3",
+)
+if apply_promotion_threshold:
+    max_promotion_gap = int(max(1, np.nan_to_num(
+        analysis_df["YearsSinceLastPromotion"].max(), nan=1
+    )))
+    promotion_threshold = st.sidebar.slider(
+        "Minimum years since last promotion",
+        min_value=0,
+        max_value=min(max_promotion_gap, 40),
+        value=0,
+        step=1,
+        key="manual_promotion_threshold_v3",
+    )
+else:
+    promotion_threshold = None
+    st.sidebar.caption("Promotion-gap threshold is inactive until you enable it.")
 
-status_filter = st.sidebar.selectbox("Employee Status", ["All", "Stayed", "Left"])
-if status_filter == "Stayed":
-    filtered_df = filtered_df[filtered_df["Attrition"] == 0]
-elif status_filter == "Left":
-    filtered_df = filtered_df[filtered_df["Attrition"] == 1]
+# Do not show combined KPIs or analyses until each required filter has been
+# deliberately selected by the user. This prevents the app from silently
+# displaying all departments, roles, stages, clusters, or employee statuses.
+required_filter_selections = {
+    "Department": selected_departments,
+    "Job Role": selected_roles,
+    "Career Stage": selected_stages,
+    "Career Cluster / Profile": selected_career_profiles,
+    "Employee Status": selected_statuses,
+}
+missing_filter_selections = [
+    name for name, values in required_filter_selections.items() if not values
+]
+filters_complete = len(missing_filter_selections) == 0
+
+if filters_complete:
+    filtered_df = analysis_df[
+        analysis_df["Department"].astype(str).isin(selected_departments)
+        & analysis_df["JobRole"].astype(str).isin(selected_roles)
+        & analysis_df["CareerStage"].isin(selected_stages)
+        & analysis_df["CareerProfile"].isin(selected_career_profiles)
+        & analysis_df["Attrition"].map({0: "Stayed", 1: "Left"}).isin(selected_statuses)
+    ].copy()
+    if promotion_threshold is not None:
+        filtered_df = filtered_df[
+            filtered_df["YearsSinceLastPromotion"] >= promotion_threshold
+        ]
+else:
+    filtered_df = analysis_df.iloc[0:0].copy()
 
 st.sidebar.divider()
-st.sidebar.caption("Scoring indicators are rule-based development-priority signals, not predictions of resignation.")
+st.sidebar.caption(
+    "All filter groups above require manual selection. The promotion-gap slider is optional."
+)
+st.sidebar.caption(
+    "Scoring indicators are rule-based development-priority signals, not predictions of resignation."
+)
 
 # ------------------------------------------------------------
 # TOP-LEVEL KPIS
 # ------------------------------------------------------------
 st.subheader("Workforce Performance Overview")
-if not selected_departments:
-    st.info("Start by selecting one or more departments in the sidebar. No department is selected by default, so the dashboard does not combine HR, Sales, and Research & Development automatically.")
+if not filters_complete:
+    st.info(
+        "The dashboard starts with no filters selected. Please select at least one option "
+        "for each required sidebar filter: " + ", ".join(missing_filter_selections) + ". "
+        "KPIs and analysis will appear after all five filter groups have been selected."
+    )
 elif filtered_df.empty:
-    st.warning("No employees match the selected filters. Adjust the filters in the sidebar.")
+    st.warning("No employees match your selections. Adjust one or more sidebar filters.")
 else:
     total = len(filtered_df)
     left = int(filtered_df["Attrition"].sum())
@@ -492,7 +555,9 @@ page = st.sidebar.radio(
 
 if page == "Overview":
     st.header("Workforce and Career Progression Overview")
-    if filtered_df.empty:
+    if not filters_complete:
+        st.info("Select an option in every required sidebar filter group to display this analysis.")
+    elif filtered_df.empty:
         st.info("No data available under the current filters.")
     else:
         left_col, right_col = st.columns(2)
@@ -545,7 +610,9 @@ if page == "Overview":
 
 elif page == "Attrition Analysis":
     st.header("Employee Attrition Analysis")
-    if filtered_df.empty:
+    if not filters_complete:
+        st.info("Select an option in every required sidebar filter group to display this analysis.")
+    elif filtered_df.empty:
         st.info("No data available under the current filters.")
     else:
         counts = filtered_df["Attrition"].value_counts().reindex([0, 1], fill_value=0)
@@ -579,7 +646,9 @@ elif page == "Attrition Analysis":
 
 elif page == "Promotion Gap Monitor":
     st.header("Promotion Gap Monitor")
-    if filtered_df.empty:
+    if not filters_complete:
+        st.info("Select an option in every required sidebar filter group to display this analysis.")
+    elif filtered_df.empty:
         st.info("No data available under the current filters.")
     else:
         st.markdown("Compare promotion history with employee attrition. These are associations, not proof of causation.")
@@ -656,7 +725,9 @@ elif page == "Promotion Gap Monitor":
 
 elif page == "Career Growth Features":
     st.header("Career Growth Feature Engineering")
-    if filtered_df.empty:
+    if not filters_complete:
+        st.info("Select an option in every required sidebar filter group to display this analysis.")
+    elif filtered_df.empty:
         st.info("No data available under the current filters.")
     else:
         definitions = pd.DataFrame([
@@ -666,7 +737,7 @@ elif page == "Career Growth Features":
             ["Manager Stability Indicator", "YearsWithCurrManager / YearsAtCompany", "Share of company tenure with current manager"],
             ["Role Movement Proxy", "1 − RoleStagnationIndex (bounded 0–1)", "Approximate share of tenure outside current role; not a count of role changes"],
         ], columns=["Feature", "Formula", "Interpretation"])
-        st.subheader("Four Engineered Career Features")
+        st.subheader("Career Features and Supporting Proxy")
         st.dataframe(definitions, use_container_width=True)
         st.caption("For employees with zero years at the company, tenure-based ratios are undefined and are imputed only for clustering inputs. The source dataset does not contain total promotion counts or a full role-history timeline. Promotion frequency and role-change velocity therefore cannot be measured directly; the ratios shown are transparent proxies only.")
 
@@ -683,7 +754,9 @@ elif page == "Career Growth Features":
         st.caption("Correlation describes association only; it does not establish that a career feature causes attrition.")
 
 elif page == "Career Path Clustering":
-    if filtered_df.empty:
+    if not filters_complete:
+        st.info("Select an option in every required sidebar filter group to display this analysis.")
+    elif filtered_df.empty:
         st.info("No data available under the current filters. Adjust the filters in the sidebar.")
     else:
         st.header("Career Path Clustering and Validation")
@@ -698,7 +771,9 @@ elif page == "Career Path Clustering":
             st.dataframe(cluster_comparison, use_container_width=True)
         with c2:
             st.subheader("Career Cluster Profiles")
-            profile_display = cluster_profiles[[
+            profile_display = cluster_profiles[
+                cluster_profiles["CareerProfile"].isin(selected_career_profiles)
+            ][[
                 "CareerCluster", "CareerProfile", "EmployeeCount", "AvgYearsAtCompany",
                 "AvgPromotionGapRatio", "AvgRoleStagnation", "AvgTrainingIntensity",
                 "AvgManagerStability", "AvgPromotionGapScore", "AttritionRate",
@@ -713,12 +788,10 @@ elif page == "Career Path Clustering":
         st.pyplot(fig, use_container_width=True)
         plt.close(fig)
 
-        st.subheader("Cluster Explorer")
-        cluster_choice = st.selectbox("Choose a career profile", ["All"] + sorted(filtered_df["CareerProfile"].dropna().unique().tolist()))
-        explorer = filtered_df if cluster_choice == "All" else filtered_df[filtered_df["CareerProfile"] == cluster_choice]
+        st.subheader("Cluster Explorer — Manually Selected Profiles")
         fig, ax = plt.subplots(figsize=(8, 5))
         sns.scatterplot(
-            data=explorer, x="PromotionGapRatio", y="RoleStagnationIndex",
+            data=filtered_df, x="PromotionGapRatio", y="RoleStagnationIndex",
             hue="CareerProfile", style="CareerProfile", alpha=.7, ax=ax,
         )
         ax.set_title("Promotion Gap Ratio vs Role Stagnation")
@@ -728,107 +801,115 @@ elif page == "Career Path Clustering":
 
 elif page == "Retention Opportunity":
     st.header("Retention Opportunity and Development Planning")
-    st.markdown("This panel highlights records for employees who stayed in the historical dataset, have engagement scores at or above the dataset median, and show medium/high career-stagnation signals. The index combines the Promotion Gap Score with an engagement percentile to indicate potential development-intervention priority.")
-    candidates = filtered_df[filtered_df["RetentionOpportunityCandidate"]].copy()
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Potential Opportunity Cases", f"{len(candidates):,}")
-    c2.metric("Median Engagement Score", f"{analysis_df['EngagementScore'].median():.2f}")
-    c3.metric("70th Percentile Priority Threshold", f"{analysis_df['RetentionOpportunityIndex'].quantile(.70):.1f}")
-
-    if candidates.empty:
-        st.info("No records meet the current retention-opportunity rules under these filters.")
+    if not filters_complete:
+        st.info("Select an option in every required sidebar filter group to display this analysis.")
+    elif filtered_df.empty:
+        st.info("No data available under the current filters.")
     else:
-        summary = candidates.groupby(["Department", "JobRole"]).agg(
-            PotentialCases=("RetentionOpportunityCandidate", "size"),
-            AvgOpportunityIndex=("RetentionOpportunityIndex", "mean"),
-            AvgPromotionGapRatio=("PromotionGapRatio", "mean"),
-            AvgRoleStagnation=("RoleStagnationIndex", "mean"),
-            AvgTrainingIntensity=("TrainingIntensityScore", "mean"),
-        ).sort_values("PotentialCases", ascending=False)
-        st.subheader("Development Opportunity Summary by Department and Role")
-        st.dataframe(summary.round(2), use_container_width=True)
+        st.markdown("This panel highlights records for employees who stayed in the historical dataset, have engagement scores at or above the dataset median, and show medium/high career-stagnation signals. The index combines the Promotion Gap Score with an engagement percentile to indicate potential development-intervention priority.")
+        candidates = filtered_df[filtered_df["RetentionOpportunityCandidate"]].copy()
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Potential Opportunity Cases", f"{len(candidates):,}")
+        c2.metric("Median Engagement Score", f"{analysis_df['EngagementScore'].median():.2f}")
+        c3.metric("70th Percentile Priority Threshold", f"{analysis_df['RetentionOpportunityIndex'].quantile(.70):.1f}")
 
-        st.subheader("Retention Opportunity Records")
-        candidate_display = candidates.sort_values("RetentionOpportunityIndex", ascending=False)[[
-            "DatasetRecord", "Department", "JobRole", "CareerStage", "EngagementScore",
-            "PromotionGapRisk", "PromotionGapScore", "RetentionOpportunityIndex",
-            "TrainingNeedIndicator", "ManagerStabilityIndicator",
-        ]]
-        st.dataframe(candidate_display.head(100).round(2), use_container_width=True)
-        st.caption("DatasetRecord is a source-row reference only. This historical dataset contains no employee names or employee IDs. These are retrospective development-opportunity candidates, not a live employee watchlist.")
+        if candidates.empty:
+            st.info("No records meet the current retention-opportunity rules under these filters.")
+        else:
+            summary = candidates.groupby(["Department", "JobRole"]).agg(
+                PotentialCases=("RetentionOpportunityCandidate", "size"),
+                AvgOpportunityIndex=("RetentionOpportunityIndex", "mean"),
+                AvgPromotionGapRatio=("PromotionGapRatio", "mean"),
+                AvgRoleStagnation=("RoleStagnationIndex", "mean"),
+                AvgTrainingIntensity=("TrainingIntensityScore", "mean"),
+            ).sort_values("PotentialCases", ascending=False)
+            st.subheader("Development Opportunity Summary by Department and Role")
+            st.dataframe(summary.round(2), use_container_width=True)
 
-        st.subheader("Training Need Indicator Distribution")
-        training_distribution = filtered_df["TrainingNeedIndicator"].value_counts().reindex(
-            ["Low", "Moderate", "High"], fill_value=0
-        )
-        st.dataframe(training_distribution.rename("Employees").to_frame(), use_container_width=True)
+            st.subheader("Retention Opportunity Records")
+            candidate_display = candidates.sort_values("RetentionOpportunityIndex", ascending=False)[[
+                "DatasetRecord", "Department", "JobRole", "CareerStage", "EngagementScore",
+                "PromotionGapRisk", "PromotionGapScore", "RetentionOpportunityIndex",
+                "TrainingNeedIndicator", "ManagerStabilityIndicator",
+            ]]
+            st.dataframe(candidate_display.head(100).round(2), use_container_width=True)
+            st.caption("DatasetRecord is a source-row reference only. This historical dataset contains no employee names or employee IDs. These are retrospective development-opportunity candidates, not a live employee watchlist.")
 
-        st.subheader("Suggested Development Actions")
-        st.markdown(
-            "- **Career discussion:** review role expectations and employee career interests.\n"
-            "- **Promotion review:** check whether promotion criteria and timelines are clear.\n"
-            "- **Training plan:** discuss relevant learning opportunities where training need is flagged.\n"
-            "- **Manager check-in:** review continuity of manager support and feedback."
-        )
-    st.warning("The Retention Opportunity Index is a rule-based development-priority indicator, not an attrition probability. 'Stayed' is the observed historical dataset label, not a forecast of future retention. Results are not a live list of current employees.")
+            st.subheader("Training Need Indicator Distribution")
+            training_distribution = filtered_df["TrainingNeedIndicator"].value_counts().reindex(
+                ["Low", "Moderate", "High"], fill_value=0
+            )
+            st.dataframe(training_distribution.rename("Employees").to_frame(), use_container_width=True)
 
+            st.subheader("Suggested Development Actions")
+            st.markdown(
+                "- **Career discussion:** review role expectations and employee career interests.\n"
+                "- **Promotion review:** check whether promotion criteria and timelines are clear.\n"
+                "- **Training plan:** discuss relevant learning opportunities where training need is flagged.\n"
+                "- **Manager check-in:** review continuity of manager support and feedback."
+            )
+        st.warning("The Retention Opportunity Index is a rule-based development-priority indicator, not an attrition probability. 'Stayed' is the observed historical dataset label, not a forecast of future retention. Results are not a live list of current employees.")
 elif page == "Managerial Insights":
     st.header("Managerial Continuity and Team Insights")
-    st.markdown("Manager Stability Indicator = YearsWithCurrManager / YearsAtCompany. A higher value means a larger share of company tenure has been spent with the current manager. It does not measure manager quality.")
-    valid_manager = filtered_df.dropna(subset=["ManagerStabilityIndicator"]).copy()
-    if valid_manager.empty:
-        st.info("No valid manager-tenure observations match these filters.")
+    if not filters_complete:
+        st.info("Select an option in every required sidebar filter group to display this analysis.")
     else:
-        manager_band_count = min(4, len(valid_manager))
-        if manager_band_count >= 2:
-            manager_labels = ["Q1 - Lower continuity", "Q2", "Q3", "Q4 - Higher continuity"][:manager_band_count]
-            valid_manager["ManagerStabilityBand"] = pd.qcut(
-                valid_manager["ManagerStabilityIndicator"].rank(method="first"),
-                q=manager_band_count,
-                labels=manager_labels,
-            )
+        st.markdown("Manager Stability Indicator = YearsWithCurrManager / YearsAtCompany. A higher value means a larger share of company tenure has been spent with the current manager. It does not measure manager quality.")
+        valid_manager = filtered_df.dropna(subset=["ManagerStabilityIndicator"]).copy()
+        if valid_manager.empty:
+            st.info("No valid manager-tenure observations match these filters.")
         else:
-            valid_manager["ManagerStabilityBand"] = "Single observed band"
-        manager_summary = valid_manager.groupby("ManagerStabilityBand", observed=False).agg(
-            Employees=("Attrition", "size"),
-            AvgManagerStability=("ManagerStabilityIndicator", "mean"),
-            AvgYearsWithManager=("YearsWithCurrManager", "mean"),
-            AttritionRate=("Attrition", "mean"),
-            AvgPromotionGap=("YearsSinceLastPromotion", "mean"),
-            AvgPromotionGapRatio=("PromotionGapRatio", "mean"),
-            AvgRoleStagnation=("RoleStagnationIndex", "mean"),
-        )
-        manager_summary["AttritionRate"] *= 100
-        st.subheader("Manager Continuity Bands")
-        st.dataframe(manager_summary.round(2), use_container_width=True)
+            manager_band_count = min(4, len(valid_manager))
+            if manager_band_count >= 2:
+                manager_labels = ["Q1 - Lower continuity", "Q2", "Q3", "Q4 - Higher continuity"][:manager_band_count]
+                valid_manager["ManagerStabilityBand"] = pd.qcut(
+                    valid_manager["ManagerStabilityIndicator"].rank(method="first"),
+                    q=manager_band_count,
+                    labels=manager_labels,
+                )
+            else:
+                valid_manager["ManagerStabilityBand"] = "Single observed band"
+            manager_summary = valid_manager.groupby("ManagerStabilityBand", observed=False).agg(
+                Employees=("Attrition", "size"),
+                AvgManagerStability=("ManagerStabilityIndicator", "mean"),
+                AvgYearsWithManager=("YearsWithCurrManager", "mean"),
+                AttritionRate=("Attrition", "mean"),
+                AvgPromotionGap=("YearsSinceLastPromotion", "mean"),
+                AvgPromotionGapRatio=("PromotionGapRatio", "mean"),
+                AvgRoleStagnation=("RoleStagnationIndex", "mean"),
+            )
+            manager_summary["AttritionRate"] *= 100
+            st.subheader("Manager Continuity Bands")
+            st.dataframe(manager_summary.round(2), use_container_width=True)
 
-        st.subheader("Manager Stability by Department")
-        dept_manager = valid_manager.groupby("Department").agg(
-            Employees=("Attrition", "size"),
-            AvgManagerStability=("ManagerStabilityIndicator", "mean"),
-            AttritionRate=("Attrition", "mean"),
-        )
-        dept_manager["AttritionRate"] *= 100
-        st.dataframe(dept_manager.sort_values("AvgManagerStability", ascending=False).round(2), use_container_width=True)
+            st.subheader("Manager Stability by Department")
+            dept_manager = valid_manager.groupby("Department").agg(
+                Employees=("Attrition", "size"),
+                AvgManagerStability=("ManagerStabilityIndicator", "mean"),
+                AttritionRate=("Attrition", "mean"),
+            )
+            dept_manager["AttritionRate"] *= 100
+            st.dataframe(dept_manager.sort_values("AvgManagerStability", ascending=False).round(2), use_container_width=True)
 
-        st.subheader("Team-Level Managerial and Career Stagnation Signals")
-        team_summary = valid_manager.groupby(["Department", "JobRole"]).agg(
-            Employees=("Attrition", "size"),
-            AvgManagerStability=("ManagerStabilityIndicator", "mean"),
-            AvgPromotionGap=("PromotionGapRatio", "mean"),
-            AvgRoleStagnation=("RoleStagnationIndex", "mean"),
-            AttritionRate=("Attrition", "mean"),
-        )
-        team_summary["AttritionRate"] *= 100
-        st.dataframe(team_summary.sort_values("AvgRoleStagnation", ascending=False).round(2), use_container_width=True)
+            st.subheader("Team-Level Managerial and Career Stagnation Signals")
+            team_summary = valid_manager.groupby(["Department", "JobRole"]).agg(
+                Employees=("Attrition", "size"),
+                AvgManagerStability=("ManagerStabilityIndicator", "mean"),
+                AvgPromotionGap=("PromotionGapRatio", "mean"),
+                AvgRoleStagnation=("RoleStagnationIndex", "mean"),
+                AttritionRate=("Attrition", "mean"),
+            )
+            team_summary["AttritionRate"] *= 100
+            st.dataframe(team_summary.sort_values("AvgRoleStagnation", ascending=False).round(2), use_container_width=True)
 
-        association = valid_manager["ManagerStabilityIndicator"].corr(valid_manager["Attrition"], method="spearman")
-        st.metric("Spearman association: manager continuity vs attrition", f"{association:.3f}" if pd.notna(association) else "Not available")
-        st.caption("This is an observational association, not evidence that manager continuity causes or prevents attrition.")
-
+            association = valid_manager["ManagerStabilityIndicator"].corr(valid_manager["Attrition"], method="spearman")
+            st.metric("Spearman association: manager continuity vs attrition", f"{association:.3f}" if pd.notna(association) else "Not available")
+            st.caption("This is an observational association, not evidence that manager continuity causes or prevents attrition.")
 elif page == "Department Analysis":
     st.header("Department and Role-Level Analysis")
-    if filtered_df.empty:
+    if not filters_complete:
+        st.info("Select an option in every required sidebar filter group to display this analysis.")
+    elif filtered_df.empty:
         st.info("No data available under the current filters.")
     else:
         dept = filtered_df.groupby("Department").agg(
